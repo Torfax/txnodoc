@@ -21,8 +21,7 @@ profile and the documentation are published. The source code is not here: txnode
 
 ## Get it
 
-Each version is in [Releases](https://github.com/Torfax/txnodoc/releases), one file per system, and at
-[torfax.app/client](https://torfax.app/client). Nothing else has to be installed.
+Each version is in [Releases](https://github.com/Torfax/txnodoc/releases), one file per system. Nothing else has to be installed.
 
 | System | File |
 |---|---|
@@ -36,6 +35,17 @@ Rename the file to `torfax` (`torfax.exe` on Windows), put it in your `PATH` and
 here needs no account. Opened with a double click it does something else: it sets up Torfax Client, which joins the machine
 to an account of torfax.app, a product built on this.
 
+Or let a script do it: it downloads the latest version for the machine and checks its digest. Without `TORFAX_NO_SETUP=1` it
+goes on to set up Torfax Client.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Torfax/txnodoc/main/install.sh | TORFAX_NO_SETUP=1 sh
+```
+
+```powershell
+$env:TORFAX_NO_SETUP=1; irm https://raw.githubusercontent.com/Torfax/txnodoc/main/install.ps1 | iex
+```
+
 ## What is in this repository
 
 | | What it is |
@@ -43,6 +53,7 @@ to an account of torfax.app, a product built on this.
 | [`profile/profile.md`](profile/profile.md) | The profile. Each section was written after its tests passed against software from outside |
 | [`profile/delivery.md`](profile/delivery.md) | Its companion, optional: leaving something at the authority for a program that cannot be called, which picks it up and answers |
 | [`profile/route.md`](profile/route.md) | Another, optional: reaching an API, a database or anything else over TCP on a network you cannot reach, through a node of that network; and entering with a credential the authority keeps and nobody receives |
+| [`install.sh`](install.sh), [`install.ps1`](install.ps1) | The scripts that install it |
 | [`LICENSE`](LICENSE) | What you may do with the program |
 
 ## The standards
