@@ -1,7 +1,6 @@
 # txnode
 
-An authorization server you run yourself, the open profile it implements, and a suite that tests any implementation
-of that profile.
+An authorization server you run yourself, and the open profile it implements.
 
 It is for whoever has no identity provider of their own: a person, a small organization. With an authority of their
 own they get three things.
@@ -14,23 +13,37 @@ own they get three things.
 None of it is a new protocol. It is a profile: which existing standards, with which options, so that the authority,
 the caller and the receiver can each be replaced by software that never heard of this project.
 
-> **Status: draft, not published.** The name of the profile is undecided. Everything here was written and tested by
-> the same people; what that leaves unproven is listed [below](#what-is-not-proven).
+It is one program, `torfax`, free for anyone to use, also at work. This repository is where it is downloaded and where the
+profile and the documentation are published. The source code is not here: txnode is not open source.
+
+> **Status: draft.** The name of the profile is undecided. Everything here was written and tested by the same people; what
+> that leaves unproven is listed [below](#what-is-not-proven).
+
+## Get it
+
+Each version is in [Releases](https://github.com/Torfax/txnodoc/releases), one file per system, and at
+[torfax.app/client](https://torfax.app/client). Nothing else has to be installed.
+
+| System | File |
+|---|---|
+| Windows | `torfax-<version>-windows-x64.exe`, `torfax-<version>-windows-arm64.exe` |
+| macOS | `torfax-<version>-macos-arm64`, `torfax-<version>-macos-x64` |
+| Linux | `torfax-<version>-linux-x64`, `torfax-<version>-linux-arm64`, or the `.deb` |
+
+`SHA256SUMS` has the digest of each file. The executables are not signed yet, so Windows and macOS warn when one is opened.
+
+Rename the file to `torfax` (`torfax.exe` on Windows), put it in your `PATH` and run it from a terminal. What is described
+here needs no account. Opened with a double click it does something else: it sets up Torfax Client, which joins the machine
+to an account of torfax.app, a product built on this.
 
 ## What is in this repository
 
 | | What it is |
 |---|---|
-| [`profile/profile.md`](profile/profile.md) | The profile. About a dozen pages, CC BY 4.0. Each section was written after its tests passed against software from outside |
-| [`suite/`](suite/) | The suite. It is given URLs, a caller's identifier and its key, and uses nothing else from here. Run it against your own implementation |
-| [`packages/authority`](packages/authority) | The core of the reference implementation: issuing tokens, access, acting for the owner. No HTTP and no storage of its own |
-| [`packages/cli`](packages/cli) | `torfax authority …`: the authority as a program. SQLite, its own CA, one folder, no server to keep running elsewhere. With it, the vault that keeps each service's secrets |
-| [`packages/server`](packages/server) | What a service imports: `Receiver` to accept tokens, `ServiceCaller` to ask for them |
-| [`interop/`](interop/) | The evidence. Each test puts software from outside in one role |
-| [`docs/adr/`](docs/adr/README.md), [`docs/work.md`](docs/work.md) | The decisions and the working log, in Spanish |
-
-The same packages are also the SDK and the command of Torfax Platform, a product built on this. That is a separate
-subject: [docs/con-platform.md](docs/con-platform.md).
+| [`profile/profile.md`](profile/profile.md) | The profile. Each section was written after its tests passed against software from outside |
+| [`profile/delivery.md`](profile/delivery.md) | Its companion, optional: leaving something at the authority for a program that cannot be called, which picks it up and answers |
+| [`profile/route.md`](profile/route.md) | Another, optional: reaching an API, a database or anything else over TCP on a network you cannot reach, through a node of that network; and entering with a credential the authority keeps and nobody receives |
+| [`LICENSE`](LICENSE) | What you may do with the program |
 
 ## The standards
 
@@ -46,19 +59,13 @@ subject: [docs/con-platform.md](docs/con-platform.md).
 | Asking the owner | OpenID CIBA, poll mode |
 | Who acts, and with what detail | RFC 8693 `act`, RFC 9396 `authorization_details` |
 | A person of an organization consents | OAuth 2.1 authorization code with PKCE, client ID metadata documents, RFC 9207, RFC 7009 |
+| Leaving something for a program that cannot be called | the shapes of RFC 8936, RFC 8030 and RFC 7240: [`profile/delivery.md`](profile/delivery.md) |
+| Reaching something that listens on another network | connect-tcp and Reverse HTTP CONNECT (IETF drafts), RFC 9297, RFC 9209: [`profile/route.md`](profile/route.md) |
 
 Where the profile departs from one of them, or declares a convention none defines, it says so in the section, and its
 appendix lists them all.
 
 ## Try it
-
-Node.js 18.17 or later. Until the packages are published, build them here:
-
-```bash
-npm install
-npm run build
-alias torfax="node $PWD/packages/cli/dist/index.js"
-```
 
 **An authority, and a caller.**
 
@@ -72,43 +79,14 @@ torfax authority ca --out ca.pem                # what its callers and receivers
 
 `billing.jwk` is the caller's private key. The authority keeps only the public half.
 
-**The caller asks for a token.** Any OAuth client can: `client_credentials`, `private_key_jwt`, and `resource`. From
-Node:
-
-```js
-const { ServiceCaller } = require('@torfax/server');
-
-const billing = new ServiceCaller({
-  authority: 'https://localhost:47091',
-  clientId: 'billing',
-  privateJwk: JSON.parse(fs.readFileSync('billing.jwk', 'utf8')),
-  ca: fs.readFileSync('ca.pem', 'utf8'),
-});
-const { accessToken } = await billing.token({ resource: 'https://reports.example/api' });
-```
+**The caller asks for a token.** Any OAuth client can: `client_credentials`, `private_key_jwt`, and `resource`
+([§1.5 and §1.6 of the profile](profile/profile.md)).
 
 **The receiver accepts it.** Any verifier of JWT access tokens can: HashiCorp Vault and the Kubernetes API server do,
-given only the issuer URL. From Node:
+given only the issuer URL. The list of issuers is all the receiver is told. A token from any other issuer is rejected
+without contacting it.
 
-```js
-const { Receiver, ReceiverProblem } = require('@torfax/server');
-
-const receiver = new Receiver({
-  resource: 'https://reports.example/api',
-  issuers: [{ issuer: 'https://localhost:47091', ca: fs.readFileSync('ca.pem', 'utf8') }],
-});
-
-// in the request handler
-try {
-  const who = await receiver.receive({ method: req.method, url: req.url, headers: req.headers }, { scope: ['read'] });
-  // who.clientId, who.issuer, who.scope; who.person and who.actors when someone acts for a person
-} catch (error) {
-  if (!(error instanceof ReceiverProblem)) throw error;
-  res.writeHead(error.status, { 'www-authenticate': error.challenge }).end(JSON.stringify(error.body()));
-}
-```
-
-The list of issuers is all the receiver is told. A token from any other issuer is rejected without contacting it.
+Both halves, written in Node with an ordinary library, are [below](#test-against-a-real-authority).
 
 **Between owners.** The neighbour runs its own authority. Each owner acts once, in their own terminal:
 
@@ -121,11 +99,8 @@ torfax access trust https://localhost:47091 --ca their-ca.pem
 torfax access grant --to billing --of https://localhost:47091 --on https://sports.neighbour.example/api --actions read
 ```
 
-```js
-const token = await billing.tokenAt({ issuer: 'https://authority.neighbour.example' }, { resource: 'https://sports.neighbour.example/api' });
-```
-
-The neighbour's service keeps trusting only the neighbour's authority.
+The caller asks its own authority for a grant and presents it at the neighbour's
+([§3 of the profile](profile/profile.md)). The neighbour's service keeps trusting only the neighbour's authority.
 
 **A workload in a cluster.** It has no key of its own; it has the identity its cluster gives it. The cluster is an
 issuer the authority approves like another authority, and the workload presents its service account token as the
@@ -159,17 +134,8 @@ torfax authority owner set --idp https://idp.example/realms/home --client-id my-
 ```
 
 From then on, whatever changes who may obtain what needs her to sign in at that moment. A "yes" typed in the terminal
-is not enough. Her agent asks, and waits:
-
-```js
-const request = await agent.askOwner({
-  loginHint: 'ana@example.org',
-  resource: 'https://erp.example/accounts',
-  scope: ['read'],
-  message: 'Reconcile November',
-});
-const token = await request.wait();   // resolves when she approves
-```
+is not enough. Her agent asks at `<issuer>/oauth/bc-authorize`, which is OpenID CIBA in poll mode
+([§5 of the profile](profile/profile.md)), and waits.
 
 ```bash
 torfax pending                         # she reads the request as the authority stored it
@@ -212,6 +178,9 @@ torfax access redirect-uri add erp-web https://erp.example/callback
 torfax access grant --to erp-web --for-people --on https://erp.example/api --actions read,write
 ```
 
+There can be more than one provider: run `people set` once for each, and the person picks hers on the page. A condition then
+names the provider it is about, with `--idp`. Approving a provider grants nothing to anyone.
+
 A person who does not meet the condition is told so on the page, and the caller gets `access_denied`. The registered
 caller redeems the code with its key, and its refresh token does not rotate.
 
@@ -226,8 +195,7 @@ torfax access identity https://erp.example/api               # what it recognize
 torfax access identity https://erp.example/api --open email
 ```
 
-The reference receiver publishes it with `identityClaims: ['email']` and hands the verified e-mail to the application
-in `received.identity`. Recognize her by it the first time, and by her issuer and `sub` after that: an address can
+Recognize her by it the first time, and by her issuer and `sub` after that: an address can
 change hands, a `sub` cannot.
 
 If a signing key leaks: `torfax token rotate --compromised`. The authority signs with a new key at once and stops
@@ -266,9 +234,8 @@ A deployment that works this way has three parts, and no secret in a file:
 | The preparation | what the operator does once: an entry with its key for each service, and what each one needs, stored in the vault and lent to it |
 | Each service | started by `torfax env exec --as <service> --key <its key> -- <its command>`. On disk it has its key, and nothing else |
 
-[`Dockerfile`](Dockerfile) builds the `torfax` command as an image (`docker build -t torfax .`). It serves the
-authority, and it is what starts each service: a service runs it from its own image, or mounted read-only from a volume
-filled with `/opt/torfax`. It needs Node.js 22 where it runs.
+The same executable does both. The authority runs it from an image of yours that has it, called `torfax` below, and each
+service from its own image, or mounted read-only.
 
 What the operator does once, on the machine of the authority:
 
@@ -320,6 +287,10 @@ torfax access api-key create reports --expires 90d           # shown once: txk_�
 torfax access api-key list reports                           # when each was used, never its value
 torfax access api-key revoke <id>                            # the next request with it is refused
 ```
+
+What a program was granted lasts a year at most (`--expires` for less), and one of the owners answers for it. `torfax access
+list` says which ones are about to end or have nobody left to answer for them, and `torfax access renew <uid>` extends one,
+even after it ended. If nobody does, it stops.
 
 Creating and withdrawing one asks for the owner's presence, like any act of §4.2.
 
@@ -384,11 +355,74 @@ api.example {
 ```
 
 Traefik's ForwardAuth takes the same address and `authResponseHeaders: [Authorization]`; Envoy's `ext_authz`, over
-HTTP, the same path and `allowed_upstream_headers` with `Authorization`. The nginx one is in
-[`interop/con-una-clave.mjs`](interop/con-una-clave.mjs), and runs when Docker does; the others have not been run.
+HTTP, the same path and `allowed_upstream_headers` with `Authorization`. The nginx one was
+run; the others were not.
 
 `error_description`, in every OAuth error and in every challenge, is in English and in the characters RFC 6749 §5.2
 allows: it is for the developer of the caller. What a person reads —the command, the authority's pages— is in Spanish.
+
+## Leave something for a program that cannot be called
+
+A program on a private network has no address to call, but it can call out. Whoever wants something from it leaves it
+at the authority, and the program picks it up, does it and answers. The authority keeps it until then, sealed, and
+does not read it. The owner says who may leave something for whom:
+
+```bash
+torfax access register gate --api-keys
+torfax access api-key create gate
+torfax access grant --to shop --deliver-to gate
+torfax authority deliveries                       # what is waiting: from whom, for whom, until when; never what it says
+```
+
+The shop asks for a token for `<issuer>/deliveries/gate`, and leaves something under an id it chooses. Repeating the
+request does not do it twice. `Prefer: wait` holds it open until there is an answer:
+
+```bash
+curl --cacert ca.pem -X PUT "$ISSUER/deliveries/gate/$(uuidgen)" -H "Authorization: Bearer $SHOP_TOKEN" \
+     -H 'Content-Type: application/json' -H 'Prefer: wait=20' -d '{"content":{"open":"north"},"expires_in":60}'
+```
+
+The gate asks for a token for `<issuer>/deliveries`, and picks up what is its own. The next request carries the answers:
+
+```bash
+curl --cacert ca.pem "$ISSUER/deliveries" -H "Authorization: Bearer $GATE_TOKEN" \
+     -H 'Content-Type: application/json' -H 'Prefer: wait=20' -d '{}'
+```
+
+The whole exchange is in [`profile/delivery.md`](profile/delivery.md).
+
+## Reach another network
+
+An authority on a server you rent, and one node in each network that cannot be reached from the internet. The nodes
+call out; no network opens a port.
+
+```bash
+# In the network. It shows a code and waits. --limit is what this machine gives, and it enforces it.
+torfax node join https://auth.example --name office --limit 10.0.3.1:443,10.0.3.1:22
+
+# At the authority: read which machine it is and what it gives, and approve.
+torfax access register --code BCDF-GHJK
+torfax access grant --to billing --route 10.0.3.1:443 --through office
+
+# Whoever has the grant, from anywhere:
+torfax route open 10.0.3.1:443 --through office --authority https://auth.example --as billing --key billing.jwk
+```
+
+`--limit "*"` gives everything that machine reaches, and `--limit .` only the machine itself. Whoever takes over the
+authority gets as far as those limits, and no further. With `--system`, `node join` leaves the node as a service of the
+machine.
+
+A node can also open only what you sign, with a key the authority does not have. It is worth it with `--limit "*"`:
+
+```bash
+torfax key new my-signing-key                                 # on your own computer; it says its fingerprint
+torfax node join https://auth.example --name office --limit "*" --signed-by SHA256:…    # on the machine
+torfax node sign office --authority https://auth.example --key my-signing-key --limit 10.0.3.1:443
+```
+
+The node opens what is both in the list and within its limit. A list lasts 90 days unless you say otherwise.
+
+What travels, and how to write another node, is in [`profile/route.md`](profile/route.md).
 
 ## Test against a real authority
 
@@ -400,92 +434,80 @@ one JSON line: `issuer`, `token_endpoint`, `jwks_uri`, `ca`, `ca_file`, `entries
 `dir` and `pid`. It stops with Ctrl+C or SIGTERM, or with `--stdin` when its standard input closes.
 
 ```bash
-npx torfax authority try --entry billing --on https://api.example --actions read
+torfax authority try --entry billing --on https://api.example --actions read > authority.json
 ```
 
-From Node, `@torfax/cli/testing` starts it for you. It is a development dependency; the code under test imports
-nothing from Torfax:
+With that running, a caller and a receiver in Node, with [`jose`](https://github.com/panva/jose) and nothing of txnode:
 
 ```js
 import { readFileSync } from 'node:fs';
 import tls from 'node:tls';
-import { tryAuthority } from '@torfax/cli/testing';
 import { createRemoteJWKSet, importJWK, jwtVerify, SignJWT } from 'jose';
 
-const authority = await tryAuthority({ entries: [{ id: 'billing', grants: [{ on: 'https://api.example', actions: ['read'] }] }] });
+const authority = JSON.parse(readFileSync('authority.json', 'utf8'));
 tls.setDefaultCACertificates([...tls.getCACertificates('default'), authority.ca]);  // its CA is its own
 
 // The caller: private_key_jwt (RFC 7523) and the resource it asks for (RFC 8707).
-const key = JSON.parse(readFileSync(authority.entries.billing.keyFile, 'utf8'));
+const key = JSON.parse(readFileSync(authority.entries.billing.key_file, 'utf8'));
 const assertion = await new SignJWT({}).setProtectedHeader({ alg: 'ES256', typ: 'client-authentication+jwt', kid: key.kid })
   .setIssuer('billing').setSubject('billing').setAudience(authority.issuer)
   .setIssuedAt().setExpirationTime('1m').setJti(crypto.randomUUID()).sign(await importJWK(key, 'ES256'));
-const answer = await fetch(authority.tokenEndpoint, { method: 'POST', body: new URLSearchParams({
+const answer = await fetch(authority.token_endpoint, { method: 'POST', body: new URLSearchParams({
   grant_type: 'client_credentials', resource: 'https://api.example', scope: 'read',
   client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: assertion }) });
 const { access_token } = await answer.json();
 
 // The receiver: RFC 9068, with the keys the issuer publishes.
-const { payload } = await jwtVerify(access_token, createRemoteJWKSet(new URL(authority.jwksUri)),
+const { payload } = await jwtVerify(access_token, createRemoteJWKSet(new URL(authority.jwks_uri)),
   { issuer: authority.issuer, audience: 'https://api.example', typ: 'at+jwt' });
-
-await authority.stop();
+console.log(payload);
 ```
 
-`authority.torfax([...])` administers it while it runs (`['access', 'grant', …]`), and other languages read the JSON
-line the same way. It does not open an authority that exists, keeps nothing and says so when it starts: it is not a
-way to loosen a real one.
+Other languages read the same JSON. It does not open an authority that exists, keeps nothing and says so when it starts: it
+is not a way to loosen a real one.
 
 **What a receiver you wrote has to accept for this.** The issuer is `https://localhost:<port>`, and its certificate is
 signed by the authority's own CA, which no system trusts. Approving an issuer is naming its identifier and, when its
 certificate is not publicly trusted, its CA ([§2.1 of the profile](profile/profile.md#21-approved-issuers)): a receiver
 that can only trust the system's CAs cannot approve this one, nor an authority in production that has its own. In a
 test, Node 22.19 or later adds it as above, `NODE_EXTRA_CA_CERTS=<ca_file>` does for a process started after, and
-`jose` takes a `customFetch`. `--http` (`{ http: true }`) serves it without TLS, and then its issuer is `urn:uuid:…`,
+`jose` takes a `customFetch`. `--http` serves it without TLS, and then its issuer is `urn:uuid:…`,
 not a URL: a receiver that compares `iss` as a string and takes the keys from `jwks_uri` works, a client that follows
 RFC 8414 to the letter does not, and either way it is outside the profile (§1.1).
 
-## Test an implementation
-
-```bash
-node suite/run.mjs my-deployment.json
-```
-
-[`suite/README.md`](suite/README.md) says what to put in the file. The suite prints, for every MUST it can observe,
-whether your implementation met it, and ends with what that means for each role. Run it against an authorization
-server that does not know the profile and it tells you whether a receiver of the profile can accept its tokens.
-
 ## The evidence
 
-Run on 2026-12-06. Each test starts what it needs and stops it; some need Docker, `openssl` or a Vault binary.
+Run on 2026-12-06, except where it says otherwise, by the authors of txnode. The tests and the suite are with the source code,
+which is not public; the name is the one the profile uses.
 
 | Test | Software from outside | Result |
 |---|---|---|
-| [`interop/suite.mjs`](interop/suite.mjs) | the suite against the reference implementation, and against Keycloak | 169 passed and none failed; Keycloak met the 15 checks of an issuer a receiver can approve, and failed 10 as an authority of the profile |
-| [`interop/receptor-python.mjs`](interop/receptor-python.mjs) | the suite against a receiver written in Python from the profile alone | 21 of 21 |
-| [`interop/vault.mjs`](interop/vault.mjs) | HashiCorp Vault verifies the tokens | 22 of 22 |
-| [`interop/kubernetes.mjs`](interop/kubernetes.mjs) | the Kubernetes API server, given only the issuer URL | 8 of 8 |
-| [`interop/keycloak.mjs`](interop/keycloak.mjs) | Keycloak as an issuer the receiver approved | 16 of 16 |
-| [`interop/entre-duenos.mjs`](interop/entre-duenos.mjs) | Keycloak as the authority of either owner (`CON_KEYCLOAK=1`) | 34 of 34 |
-| [`interop/identidad-del-lugar.mjs`](interop/identidad-del-lugar.mjs) | a Kubernetes cluster (k3s) as the issuer of a workload's identity: its service account token is the grant | 23 of 23, waiting for a token of the cluster to expire |
-| [`interop/persona.mjs`](interop/persona.mjs) | Keycloak as the owner's identity provider | 13 of 13 |
-| [`interop/varias-duenas.mjs`](interop/varias-duenas.mjs) | Keycloak as the provider of several owners; the authority recovered from its machine | 29 of 29 |
-| [`interop/por-cuenta.mjs`](interop/por-cuenta.mjs) | a certified OAuth client library as the agent; Vault reads `act` | 27 of 27 |
-| [`interop/por-una-persona.mjs`](interop/por-una-persona.mjs) | a certified OAuth client library with its client ID metadata document; Keycloak as the people provider; the suite's section 7 | 66 of 66 |
-| [`interop/las-personas.mjs`](interop/las-personas.mjs) | a certified OAuth client library as a caller the authority registered, with its key; Keycloak as the people provider, saying each person's groups | 36 of 36 |
-| [`interop/reconocer-a-la-persona.mjs`](interop/reconocer-a-la-persona.mjs) | a receiver written with a JOSE library and nothing of this repository, which knows its people by e-mail address; Keycloak giving each client its own `sub` | 20 of 20 |
-| [`interop/con-una-clave.mjs`](interop/con-una-clave.mjs) | a certified OAuth library with an API key as its client secret, both methods; a receiver written in Python from the profile alone, and one in Node with `jose` answering with server-sent events, behind the gate; nginx with `auth_request` in front, asking the gate; the suite's section 8 | 35 of 35, waiting for a key to expire (`SLOW=1`) |
-| `deployer`: `full/workloads/torfax/local/cliente-mcp.mjs` (outside this repository) | the official MCP SDK as the client, with its own OAuth and a client ID metadata document, against an MCP server built without this repository; Keycloak as the people provider | 17 of 17 on 2026-11-30. The SDK does not check `iss` or `state` on the return, refreshes instead of asking when a tool needs a wider scope, and cannot take an error sent to the redirect: see §7.9 of the profile |
-
-The suite's numbers are from a run told to wait for a token to expire (`SLOW=1`). The repository's own tests,
-`npm test` on Node 22, on Windows: 515 of 517; the two left out need a PostgreSQL database and `systemd-creds`.
+| `suite` | the suite of the profile against txnode, and against Keycloak | 169 passed and none failed; Keycloak met the 15 checks of an issuer a receiver can approve, and failed 10 as an authority of the profile |
+| `receptor-python` | the suite against a receiver written in Python from the profile alone | 21 of 21 |
+| `vault` | HashiCorp Vault verifies the tokens | 22 of 22 |
+| `kubernetes` | the Kubernetes API server, given only the issuer URL | 8 of 8 |
+| `keycloak` | Keycloak as an issuer the receiver approved | 16 of 16 |
+| `entre-duenos` | Keycloak as the authority of either owner | 34 of 34 |
+| `identidad-del-lugar` | a Kubernetes cluster (k3s) as the issuer of a workload's identity: its service account token is the grant | 23 of 23 |
+| `persona` | Keycloak as the owner's identity provider | 13 of 13 |
+| `varias-duenas` | Keycloak as the provider of several owners; the authority recovered from its machine | 29 of 29 |
+| `por-cuenta` | a certified OAuth client library as the agent; Vault reads `act` | 27 of 27 |
+| `por-una-persona` | a certified OAuth client library with its client ID metadata document; Keycloak as the people provider | 66 of 66 |
+| `las-personas` | a certified OAuth client library as a caller the authority registered, with its key; Keycloak as the people provider, saying each person's groups | 36 of 36 |
+| `reconocer-a-la-persona` | a receiver written with a JOSE library and nothing of txnode, which knows its people by e-mail address; Keycloak giving each client its own `sub` | 20 of 20 |
+| `con-una-clave` | a certified OAuth library with an API key as its client secret; a receiver in Python and one in Node with `jose`, behind the gate; nginx with `auth_request` in front | 35 of 35 |
+| `cliente-mcp` | the official MCP SDK as the client, with its own OAuth and a client ID metadata document; Keycloak as the people provider | 17 of 17 on 2026-11-30. What the SDK does not do is in §7.9 of the profile |
+| `entrega` | a service of another owner leaving something with plain HTTP requests, and a program in Python with its standard library picking it up | 20 of 20 on 2026-12-23 |
+| `ruta` | a PostgreSQL server and an HTTP API on the other network, unchanged; a program in Python with its standard library speaking connect-tcp, and the usual PostgreSQL client. The node is txnode's: nobody else has written one | 13 of 13 on 2026-12-23 |
+| `credencial-de-una-ruta` | a program in Python with its standard library, the `ssh` of the system and the usual PostgreSQL client, all entering with a credential none of them receives | 17 of 17 on 2026-12-24 |
 
 ## What is not proven
 
 - **Nobody from outside has implemented it.** The reference implementation works with Vault, Kubernetes, Keycloak and
   a certified client library. One role has a second implementation: a receiver in Python, written by an AI agent that
   was given only the profile, passes the suite. That is evidence that section 2 can be followed. It is not a person
-  from outside doing it, and the other roles have one implementation each.
+  from outside doing it, and the other roles have one implementation each. The suite is not published yet, so nobody
+  else can run it.
 - **The profile has had one cold reading**, by a reviewer that had not seen the code. It changed the text in some
   thirty places. It has not been read by the people who write the standards it profiles.
 - **Presence protects the act, not the storage.** A program running as the owner's operating-system user can write the
@@ -502,4 +524,10 @@ The suite's numbers are from a run told to wait for a token to expire (`SLOW=1`)
 
 ## Licenses
 
-The code is Apache-2.0 ([LICENSE](LICENSE)). The text of the profile is CC BY 4.0.
+| What | License |
+|---|---|
+| The `torfax` program | [txnode License](LICENSE): free for any purpose, also commercial; whole copies may be given to others; no warranty, and whoever uses it answers for that use |
+| The profile and this documentation | [Creative Commons Attribution 4.0](profile/LICENSE): copy it, change it and implement it, saying where it comes from |
+| The components of others inside the program | their own, in `THIRD-PARTY-NOTICES.txt`, which goes with each version |
+
+Copyright (c) 2026 4rcan31.
